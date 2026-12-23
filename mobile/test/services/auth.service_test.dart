@@ -242,11 +242,30 @@ void main() {
       verify(() => apiService.resolveAndSetEndpoint('https://external.endpoint')).called(1);
     });
 
-    test('Should probe local endpoint on Wi-Fi when SSID is unavailable', () async {
+    test('Should skip local probe on Wi-Fi when SSID is unavailable and preferred Wi-Fi is set', () async {
       when(() => networkService.getWifiName()).thenAnswer((_) async => null);
       when(() => networkService.isOnWifi()).thenAnswer((_) async => true);
       when(() => authRepository.getEndpointSwitchingFeature()).thenReturn(true);
       when(() => authRepository.getPreferredWifiName()).thenReturn('HomeWifi');
+      when(
+        () => authRepository.getExternalEndpointList(),
+      ).thenReturn([const AuxilaryEndpoint(url: 'https://external.endpoint', status: AuxCheckStatus.valid)]);
+      when(
+        () => apiService.resolveAndSetEndpoint('https://external.endpoint'),
+      ).thenAnswer((_) async => 'https://external.endpoint/api');
+
+      final result = await sut.setOpenApiServiceEndpoint();
+
+      expect(result, 'https://external.endpoint/api');
+      verifyNever(() => authRepository.getLocalEndpoint());
+      verify(() => apiService.resolveAndSetEndpoint('https://external.endpoint')).called(1);
+    });
+
+    test('Should probe local endpoint on Wi-Fi when SSID is unavailable and no preferred Wi-Fi is set', () async {
+      when(() => networkService.getWifiName()).thenAnswer((_) async => null);
+      when(() => networkService.isOnWifi()).thenAnswer((_) async => true);
+      when(() => authRepository.getEndpointSwitchingFeature()).thenReturn(true);
+      when(() => authRepository.getPreferredWifiName()).thenReturn(null);
       when(() => authRepository.getLocalEndpoint()).thenReturn('https://local.endpoint');
       when(
         () => apiService.resolveAndSetEndpoint('https://local.endpoint'),
@@ -260,11 +279,11 @@ void main() {
       verifyNever(() => authRepository.getExternalEndpointList());
     });
 
-    test('Should fall back to external endpoint on Wi-Fi when local probe fails and SSID is unavailable', () async {
+    test('Should fall back to external endpoint on Wi-Fi when local probe fails and no preferred Wi-Fi is set', () async {
       when(() => networkService.getWifiName()).thenAnswer((_) async => null);
       when(() => networkService.isOnWifi()).thenAnswer((_) async => true);
       when(() => authRepository.getEndpointSwitchingFeature()).thenReturn(true);
-      when(() => authRepository.getPreferredWifiName()).thenReturn('HomeWifi');
+      when(() => authRepository.getPreferredWifiName()).thenReturn(null);
       when(() => authRepository.getLocalEndpoint()).thenReturn('https://local.endpoint');
       when(() => apiService.resolveAndSetEndpoint('https://local.endpoint')).thenThrow(ApiException(503, 'Offline'));
       when(

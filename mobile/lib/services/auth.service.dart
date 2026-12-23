@@ -160,7 +160,7 @@ class AuthService {
 
     if (wifiName != null && wifiName == savedWifiName) {
       endpoint = await _setLocalConnection();
-    } else if (wifiName == null && await _networkService.isOnWifi()) {
+    } else if (wifiName == null && (savedWifiName == null || savedWifiName.isEmpty) && await _networkService.isOnWifi()) {
       endpoint = await _setLocalConnection();
     }
 

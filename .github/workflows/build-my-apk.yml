@@ -1,0 +1,85 @@
+name: Build custom RUFH APK
+
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: build-my-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build patched Android APK (test-signed)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Make room for the build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/go /opt/hostedtoolcache/PyPy /opt/hostedtoolcache/Ruby \
+            /usr/local/share/powershell /usr/local/share/chromium /opt/microsoft /opt/google /opt/az /usr/local/julia*
+          docker image prune --all --force > /dev/null
+          mkdir -p ~/.gradle
+          printf 'org.gradle.parallel=false\norg.gradle.workers.max=1\n' >> ~/.gradle/gradle.properties
+          df -h /
+          free -m
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          working_directory: ./mobile
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: ''
+
+      - name: Install dependencies
+        run: mise //mobile:install:ci
+
+      - name: Perform codegen
+        run: mise //mobile:codegen
+
+      - name: Test patched auth.service_test.dart
+        working-directory: ./mobile
+        run: mise exec -- flutter test test/services/auth.service_test.dart
+
+      - name: Build release APK (debug-key signed for personal testing)
+        working-directory: ./mobile
+        env:
+          RUFH_ALLOW_DEBUG_RELEASE_SIGNING: "true"
+        run: |
+          mise exec -- flutter build apk --release
+          df -h /
+
+      - name: Inspect APK and compute SHA-256
+        run: |
+          version=$(sed -n 's/^version: *//p' mobile/pubspec.yaml | head -1 | tr '+' '-')
+          version_code=$(sed -n 's/^version: [0-9.]*+//p' mobile/pubspec.yaml | head -1)
+          mkdir -p dist
+          apk=mobile/build/app/outputs/flutter-apk/app-release.apk
+          name="rufh-immich-custom-${version}-rc3.apk"
+          cp "$apk" "dist/$name"
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          got=$("$apksigner" verify --print-certs "dist/$name" | sed -n 's/.*certificate SHA-256 digest: *\([0-9A-Fa-f:]*\).*/\1/p' | head -1 | tr -d ':' | tr 'a-f' 'A-F')
+          echo "Signing cert SHA-256 (test/debug key): $got"
+          EXPECTED_CERT="$got" .github/scripts/rufh-apk-check.sh "dist/$name" "$version_code" "dist/$name.sha256"
+          cat "dist/$name.sha256"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rufh-custom-apk
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
